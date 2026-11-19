@@ -238,6 +238,13 @@ const SignatureVerification = () => {
       setMessage("Redirecting to Setu eSign...");
       window.location.href = signingUrl;
     } catch (error) {
+      // No usable live photo: the application PDF cannot be built. Send the client back to the
+      // photo step instead of leaving them on an error they cannot fix here.
+      if (error.response?.data?.code === "LIVE_PHOTO_MISSING") {
+        setMessage("Your live photo is missing. Please take the photo step again.");
+        navigate("/photoverify", { replace: true });
+        return;
+      }
       setMessage(
         error.response?.data?.message ||
           error.message ||
@@ -395,6 +402,29 @@ const SignatureVerification = () => {
             disabled={loading || statusLoading || !applicationId}
           >
             Retry eSign
+          </button>
+        ) : null}
+
+        {/* Restart: enter the mobile number again and the OTP takes the client back to the
+            stage they stopped at (the backend resumes the unfinished application by mobile). */}
+        {!isCompleted && !hasReturnFromEsign && !loading && message ? (
+          <button
+            type='button'
+            className='submit-btn'
+            style={{
+              marginTop: "12px",
+              marginBottom: "40px",
+              width: "auto",
+              minWidth: "320px",
+              maxWidth: "480px",
+              marginLeft: "auto",
+              marginRight: "auto",
+              paddingLeft: "32px",
+              paddingRight: "32px",
+            }}
+            onClick={() => navigate("/numberregistration")}
+          >
+            Restart application
           </button>
         ) : null}
 
