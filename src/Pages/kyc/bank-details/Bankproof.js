@@ -28,6 +28,12 @@ const Bankproof = () => {
   const [confirmAccountFocused, setConfirmAccountFocused] = useState(false);
   const [accountMatched, setAccountMatched] = useState(false);
 
+  // Bank proof, only used when the account holder name does not match the KYC name.
+  const [proofRequired, setProofRequired] = useState(false);
+  const [proofFile, setProofFile] = useState(null);
+  const [proofType, setProofType] = useState("BANK_STATEMENT");
+  const [proofError, setProofError] = useState("");
+
   const [formData, setFormData] = useState({
     accountNumber: "",
     confirmAccountNumber: "",
@@ -306,6 +312,47 @@ const Bankproof = () => {
     );
   };
 
+  const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+  const PROOF_TYPES = ["application/pdf", "image/png", "image/jpeg"];
+
+  const handleProofChange = (e) => {
+    const file = e.target.files?.[0] || null;
+    setProofError("");
+    if (!file) {
+      setProofFile(null);
+      return;
+    }
+    if (!PROOF_TYPES.includes(file.type)) {
+      setProofFile(null);
+      setProofError("The bank proof must be a PDF, PNG or JPEG file.");
+      return;
+    }
+    if (file.size > MAX_PROOF_BYTES) {
+      setProofFile(null);
+      setProofError("The bank proof must be 5 MB or smaller.");
+      return;
+    }
+    setProofFile(file);
+  };
+
+  // Send a plain JSON body, or a multipart body when a proof is attached.
+  const buildBankRequest = (fields) => {
+    if (!proofFile) return fields;
+    const body = new FormData();
+    Object.entries(fields).forEach(([key, value]) => {
+      if (value === null || value === undefined) {
+        body.append(key, "");
+      } else if (typeof value === "object") {
+        body.append(key, JSON.stringify(value));
+      } else {
+        body.append(key, String(value));
+      }
+    });
+    body.append("proofType", proofType);
+    body.append("bankProof", proofFile);
+    return body;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -329,14 +376,22 @@ const Bankproof = () => {
       return;
     }
 
+    if (proofRequired && !proofFile) {
+      setProofError("Upload a bank statement or cancelled cheque in the account holder's name.");
+      return;
+    }
+
     try {
       setLoading(true);
 
-      const verifyResponse = await api.post("/bank-details/verify-bank", {
-        kyc_id: localStorage.getItem("kyc_id") || applicationId,
-        accountNumber: formData.accountNumber,
-        ifscCode: formData.ifscCode,
-      });
+      const verifyResponse = await api.post(
+        "/bank-details/verify-bank",
+        buildBankRequest({
+          kyc_id: localStorage.getItem("kyc_id") || applicationId,
+          accountNumber: formData.accountNumber,
+          ifscCode: formData.ifscCode,
+        }),
+      );
 
       console.log("VERIFY RESPONSE:", verifyResponse.data);
 
@@ -348,18 +403,21 @@ const Bankproof = () => {
         return;
       }
 
-      const response = await api.post("/bank-details/save", {
-        application_id: Number(applicationId),
-        accountNumber: formData.accountNumber,
-        confirmAccountNumber: formData.confirmAccountNumber,
-        ifscCode: formData.ifscCode,
-        accountType: formData.accountType,
-        verificationType: verificationMethod,
-        verificationStatus: "VERIFIED",
-        bankVerified: true,
-        verificationAmount: verifyResponse.data?.data?.amount || null,
-        bankResponse: verifyResponse.data?.data || null,
-      });
+      const response = await api.post(
+        "/bank-details/save",
+        buildBankRequest({
+          application_id: Number(applicationId),
+          accountNumber: formData.accountNumber,
+          confirmAccountNumber: formData.confirmAccountNumber,
+          ifscCode: formData.ifscCode,
+          accountType: formData.accountType,
+          verificationType: verificationMethod,
+          verificationStatus: "VERIFIED",
+          bankVerified: true,
+          verificationAmount: verifyResponse.data?.data?.amount || null,
+          bankResponse: verifyResponse.data?.data || null,
+        }),
+      );
 
       console.log("SAVE RESPONSE:", response.data);
 
@@ -383,6 +441,14 @@ const Bankproof = () => {
       }
     } catch (error) {
       console.log("BANK DETAILS ERROR:", error.response?.data || error.message);
+
+      if (error.response?.data?.code === "BANK_NAME_MISMATCH") {
+        // Ask for the proof and keep the entered details. The next submit sends the file.
+        setProofRequired(true);
+        setProofError(error.response.data.message || "");
+        setErrors((prev) => ({ ...prev, general: "" }));
+        return;
+      }
 
       setErrors((prev) => ({
         ...prev,
@@ -581,6 +647,37 @@ const Bankproof = () => {
 
               {errors.accountType && (
                 <p className='error-text'>{errors.accountType}</p>
+              )}
+
+              {proofRequired && (
+                <div className='bank-proof-upload'>
+                  <p className='error-text'>
+                    {proofError ||
+                      "The account holder name does not match your KYC name. Upload a bank statement or cancelled cheque in your name to continue."}
+                  </p>
+
+                  <label>
+                    Proof type
+                    <select
+                      value={proofType}
+                      onChange={(e) => setProofType(e.target.value)}
+                    >
+                      <option value='BANK_STATEMENT'>Bank statement</option>
+                      <option value='CANCELLED_CHEQUE'>Cancelled cheque</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Upload (PDF, PNG or JPEG, up to 5 MB)
+                    <input
+                      type='file'
+                      accept='application/pdf,image/png,image/jpeg'
+                      onChange={handleProofChange}
+                    />
+                  </label>
+
+                  {proofFile && <p>{proofFile.name}</p>}
+                </div>
               )}
 
               {errors.general && <p className='error-text'>{errors.general}</p>}
