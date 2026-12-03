@@ -274,12 +274,13 @@ const PhotoVerification = () => {
         payload.application_id = Number(localStorage.getItem("application_id"));
       }
 
-      await api.post("/photo/upload", payload);
+      const uploadResponse = await api.post("/photo/upload", payload);
 
       if (tokenFromUrl && !localStorage.getItem("application_id")) {
         setSharedSuccess(true);
       } else {
-        navigate("/uploadsignature");
+        // IPV is taken after payment: a paid client goes on to eSign (backend says where).
+        navigate(uploadResponse?.data?.next_step || "/esign");
       }
     } catch (error) {
       console.log("PHOTO UPLOAD ERROR:", error.response?.data || error.message);
